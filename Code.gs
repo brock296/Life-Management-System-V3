@@ -1764,12 +1764,14 @@ function sendDailyNotifications() {
         "<div style=\"background:#eee;padding:12px;text-align:center;font-size:12px;color:#888;\">Sent by Life Management System · Google Sheets</div>" +
       "</div>";
 
+    const recipientEmail = Session.getEffectiveUser().getEmail() || Session.getActiveUser().getEmail();
+    Logger.log("[EMAIL] Sending daily summary to: " + recipientEmail);
     MailApp.sendEmail({
-      to: Session.getActiveUser().getEmail(),
+      to: recipientEmail,
       subject: "📋 Daily Summary — " + dateStr,
       htmlBody: html
     });
-    Logger.log("[EMAIL] Daily summary sent.");
+    Logger.log("[EMAIL] Daily summary sent successfully to " + recipientEmail);
   } catch (e) {
     Logger.log("[EMAIL] Error: " + e.message);
   }
@@ -1896,12 +1898,14 @@ function sendWeeklyReview() {
         "<div style=\"background:#eee;padding:12px;text-align:center;font-size:12px;color:#888;\">Sent by Life Management System · Google Sheets</div>" +
       "</div>";
 
+    const recipientEmail = Session.getEffectiveUser().getEmail() || Session.getActiveUser().getEmail();
+    Logger.log("[WEEKLY] Sending weekly review to: " + recipientEmail);
     MailApp.sendEmail({
-      to: Session.getActiveUser().getEmail(),
+      to: recipientEmail,
       subject: "📆 Weekly Review — " + dateStr,
       htmlBody: html
     });
-    Logger.log("[WEEKLY] Review sent.");
+    Logger.log("[WEEKLY] Review sent successfully to " + recipientEmail);
   } catch (e) {
     Logger.log("[WEEKLY] Error: " + e.message);
   }
