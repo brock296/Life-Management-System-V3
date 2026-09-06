@@ -254,6 +254,7 @@ function onOpen() {
     .addItem("Run Full Sync", "syncAllSheets")
     .addItem("Repair Data & Sync", "repairAndSync")
     .addItem("Migrate Task IDs", "migrateExistingTaskIdsUI")
+    .addItem("Create Quick Capture Form 📱", "setupTaskCaptureForm")
     .addSeparator()
     .addItem("Open Pomodoro Timer 🍅", "showPomodoroTimer")
     .addItem("Mark Habit Done Today", "markHabitDoneToday")
@@ -678,7 +679,7 @@ function addQuickFiltersToGoals(ss) {
 
 function setupTriggers() {
   ScriptApp.getProjectTriggers().forEach(function(t) {
-    if (["syncAllSheets", "sendDailyNotifications", "sendWeeklyReview", "onEdit"].indexOf(t.getHandlerFunction()) >= 0) {
+    if (["syncAllSheets", "sendDailyNotifications", "sendWeeklyReview", "onEdit", "onFormSubmit"].indexOf(t.getHandlerFunction()) >= 0) {
       ScriptApp.deleteTrigger(t);
     }
   });
@@ -2222,4 +2223,222 @@ function showPomodoroTimer() {
     HtmlService.createHtmlOutput(html).setWidth(400).setHeight(480),
     "🍅 Pomodoro Timer"
   );
+}
+
+// ======================== GOOGLE FORM INTEGRATION ========================
+
+function setupTaskCaptureForm() {
+  const ui = SpreadsheetApp.getUi();
+  if (!acquireLock()) { ui.alert("Error", "Another process is running.", ui.ButtonSet.OK); return; }
+
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const listsSheet = ss.getSheetByName(LISTS_SHEET_NAME);
+    const dropdowns = getDropdownOptions(listsSheet);
+
+    const formTitle = "LMS — Quick Capture";
+    const form = FormApp.create(formTitle);
+    form.setDescription("Quick mobile capture for Brain Dump ideas, Daily Log tasks, and Master Project Tracker items.");
+
+    // Entry Type
+    form.addMultipleChoiceItem()
+      .setTitle("Entry Type")
+      .setChoiceValues([
+        "💡 Brain Dump Idea",
+        "📅 Daily Task (Due Soon)",
+        "📋 Master Project Task"
+      ])
+      .setRequired(true);
+
+    // Task / Idea Title
+    form.addTextItem()
+      .setTitle("Title / Idea")
+      .setRequired(true);
+
+    // Project Dropdown
+    const projectChoices = Array.from(dropdowns["Project"] || ["General", "Personal", "Work"]);
+    if (projectChoices.length > 0) {
+      form.addListItem().setTitle("Project").setChoiceValues(projectChoices).setRequired(false);
+    } else {
+      form.addTextItem().setTitle("Project").setRequired(false);
+    }
+
+    // Priority Dropdown
+    const priorityChoices = Array.from(dropdowns["Priority"] || ["🚨 Do Now", "📅 Schedule", "👋 Delegate", "🗑️ Eliminate"]);
+    if (priorityChoices.length > 0) {
+      form.addListItem().setTitle("Priority").setChoiceValues(priorityChoices).setRequired(false);
+    }
+
+    // Due Date
+    form.addDateItem().setTitle("Due Date").setRequired(false);
+
+    // Life Area Dropdown
+    const lifeAreaChoices = Array.from(dropdowns["Life Area"] || ["Health", "Career", "Finance", "Relationships", "Personal Growth", "Fun & Recreation"]);
+    if (lifeAreaChoices.length > 0) {
+      form.addListItem().setTitle("Life Area").setChoiceValues(lifeAreaChoices).setRequired(false);
+    }
+
+    // Goal Name Dropdown
+    const goalChoices = Array.from(dropdowns["Goal Name"] || []);
+    if (goalChoices.length > 0) {
+      form.addListItem().setTitle("Goal Name").setChoiceValues(goalChoices).setRequired(false);
+    } else {
+      form.addTextItem().setTitle("Goal Name").setRequired(false);
+    }
+
+    // Importance & Fun Checkboxes
+    form.addCheckboxItem()
+      .setTitle("Attributes")
+      .setChoiceValues(["⭐ Important", "🎉 Fun"]);
+
+    form.setDestination(FormApp.DestinationType.SPREADSHEET, ss.getId());
+
+    setupTriggers();
+
+    const formUrl = form.getPublishedUrl();
+    const editUrl = form.getEditUrl();
+
+    Logger.log("[FORM] Form created successfully: " + formUrl);
+
+    const html = `
+      <div style="font-family: Arial, sans-serif; padding: 10px;">
+        <h3>📱 Quick Capture Form Created!</h3>
+        <p>Your mobile capture form has been created and linked to this spreadsheet.</p>
+        <p><b>Public Form URL (Save to Mobile Home Screen):</b><br>
+        <a href="${formUrl}" target="_blank">${formUrl}</a></p>
+        <p><b>Edit Form URL:</b><br>
+        <a href="${editUrl}" target="_blank">${editUrl}</a></p>
+      </div>
+    `;
+
+    ui.showModalDialog(
+      HtmlService.createHtmlOutput(html).setWidth(480).setHeight(320),
+      "📱 Google Form Setup Complete"
+    );
+
+  } catch (e) {
+    Logger.log("Form setup error: " + e.message);
+    ui.alert("Error", "Failed to setup form: " + e.message, ui.ButtonSet.OK);
+  } finally {
+    releaseLock();
+  }
+}
+
+function onFormSubmit(e) {
+  Logger.log("[FORM SUBMIT] Form submission received.");
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+    // Parse form response values
+    const itemResponses = e.response ? e.response.getItemResponses() : [];
+    let entryType = "";
+    let title = "";
+    let project = "";
+    let priority = "";
+    let dueDate = null;
+    let lifeArea = "";
+    let goalName = "";
+    let isImportant = false;
+    let isFun = false;
+
+    itemResponses.forEach(response => {
+      const itemTitle = response.getItem().getTitle();
+      const answer = response.getResponse();
+
+      if (itemTitle === "Entry Type") entryType = String(answer || "").trim();
+      else if (itemTitle === "Title / Idea") title = String(answer || "").trim();
+      else if (itemTitle === "Project") project = String(answer || "").trim();
+      else if (itemTitle === "Priority") priority = String(answer || "").trim();
+      else if (itemTitle === "Due Date" && answer) dueDate = parseDate(answer);
+      else if (itemTitle === "Life Area") lifeArea = String(answer || "").trim();
+      else if (itemTitle === "Goal Name") goalName = String(answer || "").trim();
+      else if (itemTitle === "Attributes" && Array.isArray(answer)) {
+        if (answer.includes("⭐ Important")) isImportant = true;
+        if (answer.includes("🎉 Fun")) isFun = true;
+      }
+    });
+
+    if (!title) {
+      Logger.log("[FORM SUBMIT] No title provided. Aborting.");
+      return;
+    }
+
+    const taskId = generateNextTaskId();
+    const dateAdded = new Date();
+
+    if (entryType.includes("Brain Dump")) {
+      const brainSheet = ensureSheetExists(ss, BRAIN_DUMP_SHEET_NAME, ["Idea", "Link to Task/Goal"]);
+      const masterSheet = ensureSheetExists(ss, MASTER_PROJECT_TRACKER_SHEET_NAME);
+      const masterGid = masterSheet.getSheetId();
+
+      const newRow = [
+        title,
+        `=IF(A${brainSheet.getLastRow() + 1}<>"", HYPERLINK("#gid=${masterGid}&range=A:A", "View Master"), "")`
+      ];
+      brainSheet.appendRow(newRow);
+      Logger.log(`[FORM SUBMIT] Added to Brain Dump: ${title}`);
+
+    } else if (entryType.includes("Daily Task")) {
+      const dailyLog = ensureSheetExists(ss, DAILY_LOG_SHEET_NAME);
+      getOrCreateColumn(dailyLog, "Task ID");
+      const dCols = getColumnMap(dailyLog);
+
+      const newRow = new Array(dailyLog.getLastColumn()).fill("");
+      function setD(col, val) { if (dCols[col] !== undefined) newRow[dCols[col]] = val; }
+
+      setD("Task ID",            taskId);
+      setD("Task",               title);
+      setD("Status",             "To Do");
+      setD("Due Date",           dueDate || new Date());
+      setD("Priority",           priority || "🚨 Do Now");
+      setD("Life Area",          lifeArea);
+      setD("Goal Name",          goalName);
+      setD("Project",            project);
+      setD("Importance",         isImportant);
+      setD("Fun",                isFun);
+      setD("Date Added",         dateAdded);
+
+      dailyLog.appendRow(newRow);
+
+      const appendedRowIdx = dailyLog.getLastRow();
+      if (dCols["Importance"] !== undefined) dailyLog.getRange(appendedRowIdx, dCols["Importance"] + 1).insertCheckboxes();
+      if (dCols["Fun"] !== undefined) dailyLog.getRange(appendedRowIdx, dCols["Fun"] + 1).insertCheckboxes();
+
+      Logger.log(`[FORM SUBMIT] Added to Daily Log: ${title} (${taskId})`);
+
+    } else { // Master Project Task or default
+      const master = ensureSheetExists(ss, MASTER_PROJECT_TRACKER_SHEET_NAME);
+      getOrCreateColumn(master, "Task ID");
+      const mCols = getColumnMap(master);
+
+      const newRow = new Array(master.getLastColumn()).fill("");
+      function setM(col, val) { if (mCols[col] !== undefined) newRow[mCols[col]] = val; }
+
+      setM("Task ID",            taskId);
+      setM("Task",               title);
+      setM("Status",             "To Do");
+      setM("Due Date",           dueDate);
+      setM("Priority",           priority || "📅 Schedule");
+      setM("Life Area",          lifeArea);
+      setM("Goal Name",          goalName);
+      setM("Project",            project);
+      setM("Importance",         isImportant);
+      setM("Fun",                isFun);
+      setM("Date Added",         dateAdded);
+
+      master.appendRow(newRow);
+
+      const appendedRowIdx = master.getLastRow();
+      if (mCols["Importance"] !== undefined) master.getRange(appendedRowIdx, mCols["Importance"] + 1).insertCheckboxes();
+      if (mCols["Fun"] !== undefined) master.getRange(appendedRowIdx, mCols["Fun"] + 1).insertCheckboxes();
+
+      Logger.log(`[FORM SUBMIT] Added to Master Tracker: ${title} (${taskId})`);
+    }
+
+    // Trigger cross-sheet sync
+    syncAllSheets();
+
+  } catch (err) {
+    Logger.log("[FORM SUBMIT] Error: " + err.message);
+  }
 }
